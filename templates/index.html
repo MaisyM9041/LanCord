@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LanCord</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;800&display=swap" rel="stylesheet">
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<style>
+  :root {
+    --bg0: #0d0f12; --bg1: #12151a; --bg2: #181c23; --bg3: #1e2330; --bg4: #252d3d;
+    --border: #2a3347; --border2: #344060;
+    --accent: #4f8ef7; --accent2: #2d5fc4;
+    --text: #d4daf0; --text2: #8896b8; --text3: #4a5780;
+    --green: #3dd68c; --red: #f75f5f; --yellow: #f7c948; --orange: #f7934c;
+    --admin: #f7c948;
+    --mono: 'JetBrains Mono', monospace; --sans: 'Syne', sans-serif;
+    --radius: 6px; --sidebar-w: 224px; --users-w: 200px;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg0); color: var(--text); font-family: var(--mono); font-size: 13px; overflow: hidden; }
+
+  /* ─ SETUP ─────────────────────────────────────────────── */
+  #setup-overlay {
+    position: fixed; inset: 0; z-index: 999;
+    background: var(--bg0); display: flex; align-items: center; justify-content: center;
+  }
+  .setup-box {
+    width: 380px; background: var(--bg2); border: 1px solid var(--border2); border-radius: 12px;
+    padding: 36px 32px; box-shadow: 0 32px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(79,142,247,0.08);
+  }
+  .setup-logo { font-family: var(--sans); font-size: 28px; font-weight: 800; color: var(--accent); margin-bottom: 4px; }
+  .setup-sub { color: var(--text3); font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; margin-bottom: 28px; }
+  .setup-avatar-row { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+  .avatar-preview {
+    width: 64px; height: 64px; border-radius: 50%; background: var(--bg4); border: 2px solid var(--border2);
+    display: flex; align-items: center; justify-content: center; font-size: 22px;
+    font-family: var(--sans); font-weight: 800; cursor: pointer; overflow: hidden;
+    transition: border-color 0.2s; position: relative; flex-shrink: 0;
+  }
+  .avatar-preview:hover { border-color: var(--accent); }
+  .avatar-preview img { width: 100%; height: 100%; object-fit: cover; }
+  .upload-hint {
+    position: absolute; inset: 0; background: rgba(0,0,0,0.6);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px; color: #fff; letter-spacing: 0.5px;
+    opacity: 0; transition: opacity 0.2s; text-transform: uppercase;
+  }
+  .avatar-preview:hover .upload-hint { opacity: 1; }
+  .setup-fields { flex: 1; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text3); margin-bottom: 6px; }
+  input[type="text"], input[type="password"] {
+    width: 100%; background: var(--bg4); border: 1px solid var(--border); border-radius: var(--radius);
+    color: var(--text); font-family: var(--mono); font-size: 13px; padding: 9px 12px;
+    outline: none; transition: border-color 0.2s;
+  }
+  input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); }
+  .color-row { display: flex; gap: 8px; align-items: center; }
+  input[type="color"] { width: 44px; height: 36px; padding: 2px 4px; cursor: pointer; flex-shrink: 0; background: var(--bg4); border: 1px solid var(--border); border-radius: var(--radius); }
+  .color-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .color-preset { width: 20px; height: 20px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; transition: border-color 0.15s, transform 0.15s; }
+  .color-preset:hover { transform: scale(1.2); border-color: #fff3; }
+  .color-preset.active { border-color: #fff; }
+  .btn {
+    width: 100%; background: var(--accent); border: none; border-radius: var(--radius);
+    color: #fff; font-family: var(--sans); font-size: 14px; font-weight: 700; padding: 11px;
+    cursor: pointer; letter-spacing: 0.5px; transition: background 0.2s, transform 0.1s; margin-top: 8px;
+  }
+  .btn:hover { background: var(--accent2); }
+  .btn:active { transform: scale(0.98); }
+
+  /* ─ LAYOUT ────────────────────────────────────────────── */
+  #app { display: none; height: 100vh; flex-direction: row; }
+  #app.visible { display: flex; }
+
+  /* ─ SIDEBAR ────────────────────────────────────────────── */
+  #sidebar { width: var(--sidebar-w); background: var(--bg1); border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; overflow-y: auto; }
+  .sidebar-header { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+  .server-name { font-family: var(--sans); font-weight: 800; font-size: 15px; color: var(--accent); letter-spacing: -0.3px; }
+  .enc-badge { font-size: 9px; background: var(--bg4); border: 1px solid var(--border2); color: var(--text3); padding: 2px 6px; border-radius: 10px; letter-spacing: 0.5px; }
+  .section-label { padding: 12px 16px 5px; font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text3); }
+  .channel-item {
+    display: flex; align-items: center; gap: 8px; padding: 7px 16px; cursor: pointer;
+    color: var(--text2); border-radius: 4px; margin: 0 6px; transition: background 0.15s, color 0.15s;
+  }
+  .channel-item:hover { background: var(--bg3); color: var(--text); }
+  .channel-item.active { background: var(--bg4); color: var(--text); }
+  .channel-icon { color: var(--text3); font-size: 14px; }
+  .dm-item {
+    display: flex; align-items: center; gap: 10px; padding: 6px 14px; cursor: pointer;
+    color: var(--text2); border-radius: 4px; margin: 0 6px; transition: background 0.15s; position: relative;
+  }
+  .dm-item:hover { background: var(--bg3); color: var(--text); }
+  .dm-item.active { background: var(--bg4); color: var(--text); }
+  .dm-avatar-sm {
+    width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 11px; font-family: var(--sans); font-weight: 700; flex-shrink: 0; overflow: hidden;
+  }
+  .dm-avatar-sm img { width: 100%; height: 100%; object-fit: cover; }
+  .dm-name { flex: 1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dm-unread { background: var(--red); color: #fff; font-size: 10px; font-weight: 700; border-radius: 8px; padding: 1px 6px; }
+  .admin-channel {
+    display: flex; align-items: center; gap: 8px; padding: 7px 16px; cursor: pointer;
+    color: var(--admin); border-radius: 4px; margin: 0 6px; transition: background 0.15s;
+    font-size: 12px; letter-spacing: 0.3px;
+  }
+  .admin-channel:hover { background: rgba(247,201,72,0.08); }
+  .admin-channel.active { background: rgba(247,201,72,0.12); }
+
+  /* ─ PROFILE BAR ────────────────────────────────────────── */
+  #profile-bar {
+    margin-top: auto; border-top: 1px solid var(--border); padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px; cursor: pointer; transition: background 0.15s;
+    border-radius: 4px; margin: auto 6px 6px; flex-shrink: 0;
+  }
+  #profile-bar:hover { background: var(--bg3); }
+  .my-avatar { width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; font-family: var(--sans); font-weight: 800; flex-shrink: 0; overflow: hidden; }
+  .my-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .my-info { flex: 1; overflow: hidden; }
+  .my-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .my-status { font-size: 10px; color: var(--green); }
+  .my-admin-badge { font-size: 9px; color: var(--admin); letter-spacing: 0.5px; text-transform: uppercase; }
+
+  /* ─ MAIN ────────────────────────────────────────────────── */
+  #main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg0); }
+  #chat-header { height: 48px; border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 10px; background: var(--bg1); flex-shrink: 0; }
+  #chat-title { font-family: var(--sans); font-size: 15px; font-weight: 700; }
+  #chat-subtitle { font-size: 11px; color: var(--text3); margin-left: auto; }
+
+  /* ─ MESSAGES ────────────────────────────────────────────── */
+  #messages { flex: 1; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 2px; scroll-behavior: smooth; }
+  #messages::-webkit-scrollbar { width: 6px; }
+  #messages::-webkit-scrollbar-thumb { background: var(--bg4); border-radius: 3px; }
+  .msg-group { display: flex; gap: 12px; padding: 4px 0; border-radius: 4px; transition: background 0.1s; animation: slideUp 0.15s ease; }
+  .msg-group:hover { background: rgba(255,255,255,0.02); }
+  .msg-avatar { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 13px; font-family: var(--sans); font-weight: 800; flex-shrink: 0; overflow: hidden; margin-top: 2px; cursor: pointer; }
+  .msg-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .msg-body { flex: 1; min-width: 0; }
+  .msg-meta { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+  .msg-name { font-weight: 600; font-family: var(--sans); font-size: 14px; cursor: pointer; }
+  .msg-name:hover { text-decoration: underline; }
+  .msg-time { font-size: 10px; color: var(--text3); }
+  .msg-text { line-height: 1.5; color: var(--text); word-break: break-word; white-space: pre-wrap; }
+  .msg-image { max-width: 400px; max-height: 300px; border-radius: 6px; margin-top: 6px; cursor: pointer; object-fit: contain; display: block; border: 1px solid var(--border); }
+  .msg-dm-tag { font-size: 10px; background: var(--accent2); color: #fff; padding: 1px 6px; border-radius: 3px; font-weight: 600; }
+  .msg-spy-tag { font-size: 10px; background: rgba(247,201,72,0.2); color: var(--admin); padding: 1px 6px; border-radius: 3px; font-weight: 600; }
+  .system-msg { text-align: center; font-size: 11px; color: var(--text3); padding: 6px 0; display: flex; align-items: center; gap: 8px; }
+  .system-msg::before, .system-msg::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .admin-badge-msg { color: var(--admin); font-size: 10px; padding: 1px 5px; background: rgba(247,201,72,0.12); border-radius: 3px; }
+
+  /* ─ INPUT ────────────────────────────────────────────────── */
+  #input-bar { padding: 12px 20px; border-top: 1px solid var(--border); background: var(--bg1); display: flex; gap: 10px; align-items: flex-end; flex-shrink: 0; }
+  #input-wrap { flex: 1; background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden; transition: border-color 0.2s; }
+  #input-wrap:focus-within { border-color: var(--accent); }
+  #image-preview-bar { display: none; padding: 8px 10px 0; gap: 8px; align-items: center; }
+  #image-preview-bar.has-image { display: flex; }
+  #image-preview-thumb { max-height: 60px; max-width: 80px; border-radius: 4px; object-fit: contain; border: 1px solid var(--border); }
+  #image-preview-remove { background: var(--red); border: none; border-radius: 50%; color: #fff; width: 20px; height: 20px; cursor: pointer; font-size: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  #msg-input { background: transparent; border: none; color: var(--text); font-family: var(--mono); font-size: 13px; padding: 10px 12px; resize: none; outline: none; min-height: 40px; max-height: 120px; width: 100%; line-height: 1.4; }
+  #msg-input::placeholder { color: var(--text3); }
+  .icon-btn { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text2); cursor: pointer; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; font-size: 16px; transition: background 0.15s, color 0.15s; flex-shrink: 0; }
+  .icon-btn:hover { background: var(--bg4); color: var(--text); }
+  .send-btn { background: var(--accent); border: none; border-radius: var(--radius); color: #fff; cursor: pointer; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; font-size: 16px; transition: background 0.15s, transform 0.1s; flex-shrink: 0; }
+  .send-btn:hover { background: var(--accent2); }
+  .send-btn:active { transform: scale(0.92); }
+
+  /* ─ USERS PANEL ────────────────────────────────────────── */
+  #users-panel { width: var(--users-w); background: var(--bg1); border-left: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0; overflow-y: auto; }
+  .user-item { display: flex; align-items: center; gap: 10px; padding: 6px 12px; cursor: pointer; border-radius: 4px; margin: 0 4px; transition: background 0.15s; color: var(--text2); }
+  .user-item:hover { background: var(--bg3); color: var(--text); }
+  .user-item.is-me { opacity: 0.65; cursor: default; }
+  .user-item.is-me:hover { background: none; }
+  .user-avatar { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-family: var(--sans); font-weight: 800; flex-shrink: 0; overflow: hidden; position: relative; }
+  .user-avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .online-dot { position: absolute; bottom: -1px; right: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--green); border: 2px solid var(--bg1); }
+  .user-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .user-crown { font-size: 11px; }
+  .kick-btn { display: none; background: var(--red); border: none; border-radius: 3px; color: #fff; font-size: 10px; padding: 2px 6px; cursor: pointer; white-space: nowrap; }
+  .user-item:hover .kick-btn { display: block; }
+  .user-item.is-me .kick-btn { display: none !important; }
+
+  /* ─ MODALS ──────────────────────────────────────────────── */
+  .modal-overlay { display: none; position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.75); align-items: center; justify-content: center; animation: fadeIn 0.15s ease; }
+  .modal-overlay.open { display: flex; }
+  .modal { background: var(--bg2); border: 1px solid var(--border2); border-radius: 10px; padding: 28px; width: 380px; box-shadow: 0 24px 60px rgba(0,0,0,0.5); max-height: 85vh; display: flex; flex-direction: column; }
+  .modal h3 { font-family: var(--sans); font-size: 17px; font-weight: 700; margin-bottom: 18px; color: var(--text); flex-shrink: 0; }
+  .modal-close { float: right; background: none; border: none; color: var(--text3); cursor: pointer; font-size: 18px; }
+  .modal-close:hover { color: var(--text); }
+  .modal-scroll { overflow-y: auto; flex: 1; }
+  .modal-scroll::-webkit-scrollbar { width: 5px; }
+  .modal-scroll::-webkit-scrollbar-thumb { background: var(--bg4); }
+
+  /* ─ ADMIN PANEL ─────────────────────────────────────────── */
+  #admin-panel-modal .modal { width: 560px; border-color: rgba(247,201,72,0.3); box-shadow: 0 0 40px rgba(247,201,72,0.06), 0 24px 60px rgba(0,0,0,0.5); }
+  #admin-panel-modal h3 { color: var(--admin); }
+  .admin-section-label { font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--admin); opacity: 0.7; margin: 16px 0 8px; }
+  .dm-log-entry { padding: 10px 12px; background: var(--bg3); border-radius: 6px; margin-bottom: 6px; border-left: 3px solid var(--border2); }
+  .dm-log-entry.live { border-left-color: var(--admin); animation: slideUp 0.2s ease; }
+  .dm-log-channel { font-size: 10px; color: var(--text3); margin-bottom: 4px; letter-spacing: 0.5px; }
+  .dm-log-msg { font-size: 12px; color: var(--text); }
+  .dm-log-sender { font-weight: 600; }
+  .dm-log-time { font-size: 10px; color: var(--text3); float: right; }
+  .admin-user-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--bg3); border-radius: 6px; margin-bottom: 6px; }
+  .admin-kick-btn { margin-left: auto; background: var(--red); border: none; border-radius: 4px; color: #fff; font-size: 11px; padding: 4px 10px; cursor: pointer; font-family: var(--mono); }
+  .admin-kick-btn:hover { opacity: 0.85; }
+  .tab-row { display: flex; gap: 2px; margin-bottom: 16px; }
+  .tab-btn { flex: 1; padding: 7px; background: var(--bg3); border: 1px solid var(--border); border-radius: 4px; color: var(--text2); font-family: var(--mono); font-size: 12px; cursor: pointer; transition: all 0.15s; }
+  .tab-btn.active { background: rgba(247,201,72,0.12); border-color: rgba(247,201,72,0.3); color: var(--admin); }
+
+  /* ─ SERVER NOTICE ───────────────────────────────────────── */
+  #notice-container { position: fixed; top: 16px; right: 16px; z-index: 500; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .notice {
+    padding: 10px 16px; border-radius: 8px; font-size: 13px; font-family: var(--mono);
+    animation: slideInRight 0.25s ease, fadeOut 0.4s ease 3.6s forwards;
+    pointer-events: none; max-width: 320px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .notice.success { background: rgba(61,214,140,0.15); border: 1px solid rgba(61,214,140,0.3); color: var(--green); }
+  .notice.error { background: rgba(247,95,95,0.15); border: 1px solid rgba(247,95,95,0.3); color: var(--red); }
+  .notice.info { background: rgba(79,142,247,0.15); border: 1px solid rgba(79,142,247,0.3); color: var(--accent); }
+
+  /* ─ LIGHTBOX ────────────────────────────────────────────── */
+  #lightbox { display: none; position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,0.92); align-items: center; justify-content: center; cursor: zoom-out; }
+  #lightbox.open { display: flex; }
+  #lightbox img { max-width: 90vw; max-height: 90vh; object-fit: contain; border-radius: 4px; }
+
+  /* ─ DROP ZONE ───────────────────────────────────────────── */
+  #drop-zone { display: none; position: fixed; inset: 0; z-index: 150; background: rgba(79,142,247,0.08); border: 3px dashed var(--accent); border-radius: 12px; pointer-events: none; align-items: center; justify-content: center; font-family: var(--sans); font-size: 24px; font-weight: 700; color: var(--accent); }
+  #drop-zone.active { display: flex; }
+
+  /* ─ KICKED SCREEN ───────────────────────────────────────── */
+  #kicked-screen { display: none; position: fixed; inset: 0; z-index: 999; background: var(--bg0); align-items: center; justify-content: center; flex-direction: column; gap: 12px; }
+  #kicked-screen.visible { display: flex; }
+  #kicked-screen h2 { font-family: var(--sans); color: var(--red); font-size: 24px; }
+  #kicked-screen p { color: var(--text3); font-size: 13px; }
+
+  .tag { font-size: 10px; padding: 1px 5px; border-radius: 3px; background: var(--bg4); color: var(--text3); margin-left: 4px; }
+
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slideUp { from { transform: translateY(8px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+  @keyframes slideInRight { from { transform: translateX(20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+  @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+  * { scrollbar-width: thin; scrollbar-color: var(--bg4) transparent; }
+</style>
+</head>
+<body>
+
+<!-- SETUP -->
+<div id="setup-overlay">
+  <div class="setup-box">
+    <div class="setup-logo">LanCord</div>
+    <div class="setup-sub">Local Network Chat</div>
+    <div class="setup-avatar-row">
+      <div class="avatar-preview" id="setup-avatar" onclick="document.getElementById('avatar-upload').click()">
+        <span id="setup-avatar-initial">?</span>
+        <div class="upload-hint">upload</div>
+      </div>
+      <div class="setup-fields">
+        <div class="field">
+          <label>Display Name</label>
+          <input type="text" id="setup-name" placeholder="Your name..." maxlength="32" autocomplete="off">
+        </div>
+      </div>
+    </div>
+    <div class="field">
+      <label>Name Colour</label>
+      <div class="color-row">
+        <input type="color" id="setup-color" value="#7eb8f7">
+        <div class="color-presets" id="color-presets"></div>
+      </div>
+    </div>
+    <input type="file" id="avatar-upload" accept="image/*" style="display:none">
+    <button class="btn" onclick="joinServer()">Connect →</button>
+  </div>
+</div>
+
+<!-- KICKED -->
+<div id="kicked-screen">
+  <h2>⛔ Kicked</h2>
+  <p id="kicked-reason">You were removed from the server.</p>
+  <p style="color:var(--text3);font-size:11px">Reload the page to reconnect.</p>
+</div>
+
+<!-- MAIN APP -->
+<div id="app">
+  <!-- SIDEBAR -->
+  <div id="sidebar">
+    <div class="sidebar-header">
+      <span class="server-name">⚡ LanCord</span>
+      <span class="enc-badge">🔒 AES</span>
+    </div>
+    <div class="section-label">Channels</div>
+    <div class="channel-item active" id="ch-global" onclick="switchToGlobal()">
+      <span class="channel-icon">#</span>general
+    </div>
+    <div class="section-label">Direct Messages</div>
+    <div id="dm-list"></div>
+    <!-- Admin section injected here by JS -->
+    <div id="admin-sidebar-section" style="display:none">
+      <div class="section-label" style="color:var(--admin)">Admin</div>
+      <div class="admin-channel" onclick="openAdminPanel()">
+        <span>👑</span> Admin Panel
+      </div>
+    </div>
+    <div id="profile-bar" onclick="openProfileModal()">
+      <div class="my-avatar" id="my-avatar-bar"><span id="my-avatar-initial-bar">?</span></div>
+      <div class="my-info">
+        <div class="my-name" id="my-name-bar">You</div>
+        <div class="my-status" id="my-status-bar">● online</div>
+      </div>
+      <span style="color:var(--text3)">✎</span>
+    </div>
+  </div>
+
+  <!-- MAIN CHAT -->
+  <div id="main">
+    <div id="chat-header">
+      <span id="chat-icon" style="color:var(--text3)">#</span>
+      <span id="chat-title">general</span>
+      <span id="chat-subtitle"></span>
+    </div>
+    <div id="messages"></div>
+    <div id="input-bar">
+      <button class="icon-btn" title="Attach image" onclick="document.getElementById('file-upload').click()">📎</button>
+      <input type="file" id="file-upload" accept="image/*" style="display:none">
+      <div id="input-wrap">
+        <div id="image-preview-bar">
+          <img id="image-preview-thumb" src="" alt="">
+          <button id="image-preview-remove" onclick="clearPendingImage()">✕</button>
+          <span style="font-size:11px;color:var(--text3)">Image ready</span>
+        </div>
+        <textarea id="msg-input" placeholder="Message #general..." rows="1"></textarea>
+      </div>
+      <button class="send-btn" onclick="sendMessage()">➤</button>
+    </div>
+  </div>
+
+  <!-- USERS PANEL -->
+  <div id="users-panel">
+    <div class="section-label">Online — <span id="online-count">0</span></div>
+    <div id="users-list"></div>
+  </div>
+</div>
+
+<!-- PROFILE MODAL -->
+<div class="modal-overlay" id="profile-modal">
+  <div class="modal">
+    <button class="modal-close" onclick="closeModal('profile-modal')">✕</button>
+    <h3>Edit Profile</h3>
+    <div style="display:flex;gap:16px;align-items:center;margin-bottom:18px">
+      <div class="avatar-preview" id="profile-avatar-preview" onclick="document.getElementById('profile-avatar-upload').click()" style="width:56px;height:56px;font-size:18px">
+        <span id="profile-avatar-initial">?</span>
+        <div class="upload-hint">change</div>
+      </div>
+      <div style="flex:1">
+        <div class="field"><label>Display Name</label><input type="text" id="profile-name" maxlength="32" autocomplete="off"></div>
+      </div>
+    </div>
+    <input type="file" id="profile-avatar-upload" accept="image/*" style="display:none">
+    <div class="field">
+      <label>Name Colour</label>
+      <div class="color-row">
+        <input type="color" id="profile-color">
+        <div class="color-presets" id="profile-color-presets"></div>
+      </div>
+    </div>
+    <button class="btn" onclick="saveProfile()">Save Changes</button>
+  </div>
+</div>
+
+<!-- ADMIN PANEL MODAL -->
+<div class="modal-overlay" id="admin-panel-modal">
+  <div class="modal" style="width:560px">
+    <button class="modal-close" onclick="closeModal('admin-panel-modal')">✕</button>
+    <h3>👑 Admin Panel</h3>
+    <div class="tab-row">
+      <button class="tab-btn active" id="tab-users" onclick="adminTab('users')">Users</button>
+      <button class="tab-btn" id="tab-dms" onclick="adminTab('dms')">All DMs</button>
+      <button class="tab-btn" id="tab-live" onclick="adminTab('live')">Live DM Feed</button>
+    </div>
+    <div class="modal-scroll">
+      <div id="admin-tab-users">
+        <div class="admin-section-label">Connected Users</div>
+        <div id="admin-users-list"></div>
+      </div>
+      <div id="admin-tab-dms" style="display:none">
+        <div class="admin-section-label">All DM History <span style="font-weight:400;color:var(--text3)">(last 1000)</span></div>
+        <div id="admin-dms-list"></div>
+      </div>
+      <div id="admin-tab-live" style="display:none">
+        <div class="admin-section-label">Live DM Feed <span style="font-weight:400;color:var(--text3)">(real-time)</span></div>
+        <div id="admin-live-list"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- LIGHTBOX -->
+<div id="lightbox" onclick="this.classList.remove('open')">
+  <img id="lightbox-img" src="" alt="">
+</div>
+
+<!-- DROP ZONE -->
+<div id="drop-zone">Drop image to share</div>
+
+<!-- NOTICE CONTAINER -->
+<div id="notice-container"></div>
+
+<script>
+// ── STATE ────────────────────────────────────────────────────
+const S = {
+  socket: null,
+  myUid: null, myName: '', myColor: '#7eb8f7', myAvatar: '',
+  isAdmin: false,
+  users: {},
+  currentChannel: 'global',
+  dmUnread: {},
+  pendingImage: null,
+};
+
+const PRESETS = ['#7eb8f7','#f7c948','#3dd68c','#f75f5f','#c97ef7','#f7934c','#54d4f7','#f778ba'];
+
+// ── BOOT ─────────────────────────────────────────────────────
+window.addEventListener('DOMContentLoaded', () => {
+  buildPresets('color-presets', 'setup-color');
+  buildPresets('profile-color-presets', 'profile-color');
+  setupDnD(); setupPaste();
+
+  document.getElementById('avatar-upload').onchange = e => {
+    const f = e.target.files[0];
+    if (f) fileToDataUrl(f, url => { S.myAvatar = url; showAvatar('setup-avatar','setup-avatar-initial', url, ''); });
+  };
+  document.getElementById('profile-avatar-upload').onchange = e => {
+    const f = e.target.files[0];
+    if (f) fileToDataUrl(f, url => { S.myAvatar = url; showAvatar('profile-avatar-preview','profile-avatar-initial', url, ''); });
+  };
+  document.getElementById('file-upload').onchange = e => {
+    const f = e.target.files[0]; if (f) attachImg(f); e.target.value = '';
+  };
+
+  const inp = document.getElementById('msg-input');
+  inp.addEventListener('input', () => {
+    inp.style.height = 'auto';
+    inp.style.height = Math.min(inp.scrollHeight, 120) + 'px';
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+
+  document.getElementById('setup-color').oninput = e => {
+    S.myColor = e.target.value; syncPresets('color-presets', e.target.value);
+  };
+  document.getElementById('profile-color').oninput = e => {
+    S.myColor = e.target.value; syncPresets('profile-color-presets', e.target.value);
+  };
+  document.getElementById('setup-name').oninput = e => {
+    const init = document.getElementById('setup-avatar-initial');
+    if (!S.myAvatar) init.textContent = e.target.value.charAt(0).toUpperCase() || '?';
+  };
+
+  const saved = localStorage.getItem('lc-name');
+  if (saved) document.getElementById('setup-name').value = saved;
+  const savedCol = localStorage.getItem('lc-color');
+  if (savedCol) { document.getElementById('setup-color').value = savedCol; S.myColor = savedCol; }
+  const savedAv = localStorage.getItem('lc-avatar');
+  if (savedAv) { S.myAvatar = savedAv; showAvatar('setup-avatar','setup-avatar-initial', savedAv, ''); }
+
+  document.getElementById('setup-name').focus();
+});
+
+// ── JOIN ─────────────────────────────────────────────────────
+function joinServer() {
+  const name = document.getElementById('setup-name').value.trim();
+  if (!name) { document.getElementById('setup-name').focus(); return; }
+  S.myName = name; S.myColor = document.getElementById('setup-color').value;
+  localStorage.setItem('lc-name', name);
+  localStorage.setItem('lc-color', S.myColor);
+  if (S.myAvatar) localStorage.setItem('lc-avatar', S.myAvatar);
+
+  const socket = io();
+  S.socket = socket;
+
+  socket.on('connect', () => {
+    socket.emit('join', { name: S.myName, color: S.myColor, avatar: S.myAvatar });
+  });
+
+  socket.on('init', data => {
+    S.myUid = data.uid;
+    document.getElementById('setup-overlay').style.display = 'none';
+    document.getElementById('app').classList.add('visible');
+    data.users.forEach(u => { S.users[u.uid] = u; });
+    renderUserList(); renderDmList();
+    updateMyBar();
+    data.history.forEach(m => appendMsg(m, false));
+    scrollBottom();
+  });
+
+  socket.on('message', msg => {
+    if (S.currentChannel === 'global') {
+      appendMsg(msg, true);
+    } else {
+      document.getElementById('ch-global').style.color = 'var(--yellow)';
+    }
+  });
+
+  socket.on('global_history', data => {
+    document.getElementById('messages').innerHTML = '';
+    data.messages.forEach(m => appendMsg(m, false));
+    scrollBottom();
+  });
+
+  socket.on('dm', msg => {
+    const other = msg.uid === S.myUid ? msg.to_uid : msg.uid;
+    if (S.currentChannel === other) { appendMsg(msg, true); }
+    else { S.dmUnread[other] = (S.dmUnread[other] || 0) + 1; renderDmList(); }
+  });
+
+  socket.on('dm_history', data => {
+    document.getElementById('messages').innerHTML = '';
+    data.messages.forEach(m => appendMsg(m, false));
+    scrollBottom();
+  });
+
+  socket.on('user_list', users => {
+    S.users = {};
+    users.forEach(u => { S.users[u.uid] = u; });
+    renderUserList(); renderDmList();
+    if (S.isAdmin) refreshAdminUsers();
+  });
+
+  socket.on('profile_updated', data => {
+    if (S.users[data.uid]) S.users[data.uid] = { ...S.users[data.uid], ...data };
+    if (data.uid === S.myUid) {
+      S.myName = data.name; S.myColor = data.color; S.myAvatar = data.avatar;
+      S.isAdmin = data.is_admin || S.isAdmin;
+      updateMyBar();
+    }
+    renderUserList(); renderDmList();
+  });
+
+  socket.on('server_notice', data => {
+    showNotice(data.text, data.level || 'info');
+  });
+
+  socket.on('kicked', data => {
+    document.getElementById('app').style.display = 'none';
+    document.getElementById('kicked-reason').textContent = data.reason || 'You were kicked.';
+    document.getElementById('kicked-screen').classList.add('visible');
+  });
+
+  // Admin: all DMs response
+  socket.on('admin_all_dms', data => {
+    renderAdminAllDms(data.messages);
+  });
+
+  // Admin: live DM spy
+  socket.on('admin_dm_spy', msg => {
+    appendAdminLiveDm(msg);
+    if (document.getElementById('admin-panel-modal').classList.contains('open')) {
+      // already visible
+    } else {
+      showNotice(`👁 DM: ${esc(msg.name)} → ...`, 'info');
+    }
+  });
+}
+
+// ── RENDERING ────────────────────────────────────────────────
+function appendMsg(msg, animate) {
+  const C = document.getElementById('messages');
+  const atBottom = C.scrollHeight - C.clientHeight - C.scrollTop < 60;
+
+  if (msg.type === 'system') {
+    const d = document.createElement('div');
+    d.className = 'system-msg';
+    d.textContent = msg.text;
+    C.appendChild(d);
+  } else {
+    const g = document.createElement('div');
+    g.className = 'msg-group';
+    if (!animate) g.style.animation = 'none';
+    const col  = msg.color || '#7eb8f7';
+    const init = (msg.name || '?').charAt(0).toUpperCase();
+    const isDm = msg.type === 'dm';
+    const isSpy = msg._spy;
+    const clickUid = msg.uid === S.myUid ? (isDm ? msg.to_uid : null) : msg.uid;
+    const dmClick = clickUid ? `openDm('${esc(clickUid)}')` : '';
+
+    g.innerHTML = `
+      <div class="msg-avatar" style="background:${col}18;border:1.5px solid ${col}30" ${dmClick ? `onclick="${dmClick}"` : ''}>
+        ${msg.avatar ? `<img src="${esc(msg.avatar)}" alt="">` : `<span style="color:${col}">${esc(init)}</span>`}
+      </div>
+      <div class="msg-body">
+        <div class="msg-meta">
+          <span class="msg-name" style="color:${esc(col)}" ${dmClick ? `onclick="${dmClick}"` : ''}>${esc(msg.name)}</span>
+          ${isDm ? `<span class="msg-dm-tag">DM</span>` : ''}
+          ${isSpy ? `<span class="msg-spy-tag">👁 spy</span>` : ''}
+          <span class="msg-time">${esc(msg.ts)}</span>
+        </div>
+        ${msg.text ? `<div class="msg-text">${esc(msg.text)}</div>` : ''}
+        ${msg.image ? `<img class="msg-image" src="${esc(msg.image)}" alt="image" onclick="openLightbox('${esc(msg.image)}')">` : ''}
+      </div>`;
+    C.appendChild(g);
+  }
+  if (atBottom) scrollBottom();
+}
+
+function renderUserList() {
+  const list   = document.getElementById('users-list');
+  const count  = document.getElementById('online-count');
+  const users  = Object.values(S.users);
+  count.textContent = users.length;
+  list.innerHTML = '';
+  users.forEach(u => {
+    const isMe = u.uid === S.myUid;
+    const d    = document.createElement('div');
+    d.className = 'user-item' + (isMe ? ' is-me' : '');
+    const col  = u.color || '#4a5780';
+    const init = (u.name || '?').charAt(0).toUpperCase();
+    d.innerHTML = `
+      <div class="user-avatar" style="background:${col}18;border:1.5px solid ${col}30">
+        ${u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : `<span style="color:${col}">${esc(init)}</span>`}
+        <div class="online-dot"></div>
+      </div>
+      <span class="user-name" style="color:${esc(col)}">${esc(u.name)}</span>
+      ${u.is_admin ? '<span class="user-crown" title="Admin">👑</span>' : ''}
+      ${isMe ? '<span class="tag">you</span>' : ''}
+      ${S.isAdmin && !isMe ? `<button class="kick-btn" onclick="kickUser('${esc(u.uid)}','${esc(u.name)}', event)">Kick</button>` : ''}
+    `;
+    if (!isMe) d.addEventListener('click', e => {
+      if (e.target.classList.contains('kick-btn')) return;
+      openDm(u.uid);
+    });
+    list.appendChild(d);
+  });
+}
+
+function renderDmList() {
+  const list = document.getElementById('dm-list');
+  list.innerHTML = '';
+  Object.values(S.users).forEach(u => {
+    if (u.uid === S.myUid) return;
+    const d     = document.createElement('div');
+    d.className = 'dm-item' + (S.currentChannel === u.uid ? ' active' : '');
+    const col   = u.color || '#4a5780';
+    const init  = (u.name || '?').charAt(0).toUpperCase();
+    const unr   = S.dmUnread[u.uid] || 0;
+    d.innerHTML = `
+      <div class="dm-avatar-sm" style="background:${col}18;border:1.5px solid ${col}30">
+        ${u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : `<span style="color:${col}">${esc(init)}</span>`}
+      </div>
+      <span class="dm-name" style="color:${esc(col)}">${esc(u.name)}</span>
+      ${unr ? `<span class="dm-unread">${unr}</span>` : ''}
+    `;
+    d.addEventListener('click', () => openDm(u.uid));
+    list.appendChild(d);
+  });
+}
+
+function updateMyBar() {
+  document.getElementById('my-name-bar').textContent  = S.myName;
+  document.getElementById('my-name-bar').style.color  = S.myColor;
+  const bar  = document.getElementById('my-avatar-bar');
+  const init = document.getElementById('my-avatar-initial-bar');
+  bar.style.background = S.myColor + '18';
+  bar.style.border     = `1.5px solid ${S.myColor}30`;
+  const img = bar.querySelector('img');
+  if (S.myAvatar) {
+    if (img) img.src = S.myAvatar;
+    else { const i = document.createElement('img'); i.src = S.myAvatar; bar.insertBefore(i, init); init.style.display='none'; }
+  } else {
+    if (img) img.remove();
+    init.style.display = '';
+    init.textContent = S.myName.charAt(0).toUpperCase() || '?';
+    init.style.color = S.myColor;
+  }
+  const statusEl = document.getElementById('my-status-bar');
+  if (S.isAdmin) statusEl.innerHTML = '<span class="my-admin-badge">👑 admin</span>';
+  else statusEl.innerHTML = '● online';
+  // Show admin sidebar section
+  document.getElementById('admin-sidebar-section').style.display = S.isAdmin ? 'block' : 'none';
+}
+
+// ── CHANNEL SWITCHING ────────────────────────────────────────
+function switchToGlobal() {
+  S.currentChannel = 'global';
+  document.getElementById('ch-global').classList.add('active');
+  document.getElementById('ch-global').style.color = '';
+  document.getElementById('chat-title').textContent = 'general';
+  document.getElementById('chat-title').style.color = '';
+  document.getElementById('chat-icon').textContent = '#';
+  document.getElementById('chat-subtitle').textContent = '';
+  document.getElementById('msg-input').placeholder = 'Message #general...';
+  renderDmList();
+  document.getElementById('messages').innerHTML = '';
+  S.socket.emit('get_global_history');
+}
+
+function openDm(uid) {
+  if (uid === S.myUid) return;
+  const u = S.users[uid]; if (!u) return;
+  S.currentChannel = uid;
+  S.dmUnread[uid] = 0;
+  document.getElementById('ch-global').classList.remove('active');
+  renderDmList();
+  document.getElementById('chat-icon').textContent = '✉';
+  document.getElementById('chat-title').textContent = u.name;
+  document.getElementById('chat-title').style.color = u.color;
+  document.getElementById('chat-subtitle').textContent = 'Direct Message';
+  document.getElementById('msg-input').placeholder = `Message ${u.name}...`;
+  document.getElementById('messages').innerHTML = '';
+  S.socket.emit('get_dm_history', { uid });
+}
+
+// ── SEND ─────────────────────────────────────────────────────
+function sendMessage() {
+  const input = document.getElementById('msg-input');
+  const text  = input.value.trim();
+  const image = S.pendingImage;
+  if (!text && !image) return;
+  if (S.currentChannel === 'global') S.socket.emit('chat_message', { text, image });
+  else S.socket.emit('dm', { to_uid: S.currentChannel, text, image });
+  input.value = '';
+  input.style.height = 'auto';
+  clearPendingImage();
+}
+
+// ── IMAGE ────────────────────────────────────────────────────
+function attachImg(file) {
+  if (!file.type.startsWith('image/')) return;
+  fileToDataUrl(file, url => setPendingImg(url));
+}
+function setPendingImg(url) {
+  S.pendingImage = url;
+  document.getElementById('image-preview-thumb').src = url;
+  document.getElementById('image-preview-bar').classList.add('has-image');
+}
+function clearPendingImage() {
+  S.pendingImage = null;
+  document.getElementById('image-preview-bar').classList.remove('has-image');
+  document.getElementById('image-preview-thumb').src = '';
+}
+
+// ── DnD / PASTE ──────────────────────────────────────────────
+function setupDnD() {
+  const zone = document.getElementById('drop-zone');
+  let ctr = 0;
+  document.addEventListener('dragenter', e => { if (e.dataTransfer.types.includes('Files')) { ctr++; zone.classList.add('active'); } });
+  document.addEventListener('dragleave', () => { ctr--; if (ctr<=0){ctr=0;zone.classList.remove('active');} });
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => { e.preventDefault(); ctr=0; zone.classList.remove('active'); const f=e.dataTransfer.files[0]; if(f&&f.type.startsWith('image/')) attachImg(f); });
+}
+function setupPaste() {
+  document.addEventListener('paste', e => {
+    for (const item of e.clipboardData.items) {
+      if (item.type.startsWith('image/')) { const f=item.getAsFile(); if(f) attachImg(f); e.preventDefault(); break; }
+    }
+  });
+}
+
+// ── LIGHTBOX ─────────────────────────────────────────────────
+function openLightbox(src) { document.getElementById('lightbox-img').src=src; document.getElementById('lightbox').classList.add('open'); }
+
+// ── PROFILE ──────────────────────────────────────────────────
+function openProfileModal() {
+  document.getElementById('profile-name').value  = S.myName;
+  document.getElementById('profile-color').value = S.myColor;
+  const prev = document.getElementById('profile-avatar-preview');
+  const init = document.getElementById('profile-avatar-initial');
+  const img  = prev.querySelector('img'); if (img) img.remove();
+  if (S.myAvatar) { init.style.display='none'; const i=document.createElement('img'); i.src=S.myAvatar; prev.insertBefore(i,init); }
+  else { init.style.display=''; init.textContent=S.myName.charAt(0).toUpperCase()||'?'; }
+  syncPresets('profile-color-presets', S.myColor);
+  document.getElementById('profile-modal').classList.add('open');
+}
+function saveProfile() {
+  const name = document.getElementById('profile-name').value.trim(); if (!name) return;
+  const color = document.getElementById('profile-color').value;
+  S.myName=name; S.myColor=color;
+  localStorage.setItem('lc-name',name); localStorage.setItem('lc-color',color);
+  if (S.myAvatar) localStorage.setItem('lc-avatar',S.myAvatar);
+  S.socket.emit('update_profile', {name, color, avatar: S.myAvatar});
+  closeModal('profile-modal'); updateMyBar();
+}
+
+// ── ADMIN ─────────────────────────────────────────────────────
+function openAdminPanel() {
+  refreshAdminUsers();
+  document.getElementById('admin-panel-modal').classList.add('open');
+}
+function adminTab(tab) {
+  ['users','dms','live'].forEach(t => {
+    document.getElementById('tab-'+t).classList.toggle('active', t===tab);
+    document.getElementById('admin-tab-'+t).style.display = t===tab ? 'block':'none';
+  });
+  if (tab==='dms') S.socket.emit('admin_get_all_dms');
+}
+function refreshAdminUsers() {
+  const list = document.getElementById('admin-users-list');
+  list.innerHTML = '';
+  Object.values(S.users).forEach(u => {
+    if (u.uid === S.myUid) return;
+    const col  = u.color || '#4a5780';
+    const init = (u.name||'?').charAt(0).toUpperCase();
+    const d    = document.createElement('div');
+    d.className = 'admin-user-row';
+    d.innerHTML = `
+      <div class="user-avatar" style="width:28px;height:28px;background:${col}18;border:1.5px solid ${col}30;font-size:11px;font-family:var(--sans);font-weight:800">
+        ${u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : `<span style="color:${col}">${esc(init)}</span>`}
+      </div>
+      <span style="color:${esc(col)};font-size:13px">${esc(u.name)}</span>
+      <span style="color:var(--text3);font-size:11px;margin-left:4px">${esc(u.uid)}</span>
+      ${u.is_admin ? '<span style="color:var(--admin);font-size:11px">👑 admin</span>' : ''}
+      <button class="admin-kick-btn" onclick="kickUser('${esc(u.uid)}','${esc(u.name)}',event)">Kick</button>
+    `;
+    list.appendChild(d);
+  });
+}
+function kickUser(uid, name, e) {
+  if (e) e.stopPropagation();
+  if (!confirm(`Kick ${name}?`)) return;
+  S.socket.emit('admin_kick', { uid });
+}
+function renderAdminAllDms(msgs) {
+  const list = document.getElementById('admin-dms-list');
+  list.innerHTML = '';
+  if (!msgs.length) { list.innerHTML = '<div style="color:var(--text3);font-size:12px;padding:12px">No DMs found.</div>'; return; }
+  msgs.forEach(m => {
+    const d = document.createElement('div');
+    d.className = 'dm-log-entry';
+    const chParts = (m.channel||'').replace('dm:','').split(':');
+    d.innerHTML = `
+      <div class="dm-log-channel">DM channel: ${esc(m.channel||'')} &nbsp;<span class="dm-log-time">${esc(m.ts||'')} ${(m.ts_full||'').split('T')[0]||''}</span></div>
+      <div class="dm-log-msg"><span class="dm-log-sender" style="color:${esc(m.color||'#7eb8f7')}">${esc(m.name)}</span>: ${m.text ? esc(m.text) : '<em style="color:var(--text3)">[image]</em>'}</div>
+    `;
+    list.appendChild(d);
+  });
+}
+function appendAdminLiveDm(msg) {
+  const list = document.getElementById('admin-live-list');
+  const d    = document.createElement('div');
+  d.className = 'dm-log-entry live';
+  d.innerHTML = `
+    <div class="dm-log-channel">Live DM &nbsp;<span class="dm-log-time">${esc(msg.ts)}</span></div>
+    <div class="dm-log-msg">
+      <span class="dm-log-sender" style="color:${esc(msg.color||'#7eb8f7')}">${esc(msg.name)}</span>
+      → <span style="color:var(--text3)">${esc(msg.to_uid)}</span>:
+      ${msg.text ? esc(msg.text) : '<em style="color:var(--text3)">[image]</em>'}
+    </div>`;
+  list.insertBefore(d, list.firstChild);
+}
+
+// ── NOTICES ───────────────────────────────────────────────────
+function showNotice(text, level='info') {
+  const c = document.getElementById('notice-container');
+  const d = document.createElement('div');
+  d.className = `notice ${level}`;
+  d.textContent = text;
+  c.appendChild(d);
+  setTimeout(() => d.remove(), 4200);
+}
+
+// ── MODALS ────────────────────────────────────────────────────
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+document.addEventListener('click', e => { if (e.target.classList.contains('modal-overlay')) e.target.classList.remove('open'); });
+
+// ── UTIL ─────────────────────────────────────────────────────
+function scrollBottom() { const m=document.getElementById('messages'); m.scrollTop=m.scrollHeight; }
+
+function esc(s) {
+  if (!s) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function fileToDataUrl(file, cb) {
+  const r = new FileReader(); r.onload = e => cb(e.target.result); r.readAsDataURL(file);
+}
+
+function showAvatar(elId, initId, url, name) {
+  const el = document.getElementById(elId);
+  const initEl = document.getElementById(initId);
+  const existing = el.querySelector('img'); if (existing) existing.remove();
+  if (url) {
+    if (initEl) initEl.style.display = 'none';
+    const img = document.createElement('img'); img.src = url; el.insertBefore(img, el.firstChild);
+  } else {
+    if (initEl) { initEl.style.display=''; initEl.textContent=name.charAt(0).toUpperCase()||'?'; }
+  }
+}
+
+function buildPresets(cid, iid) {
+  const c = document.getElementById(cid);
+  const inp = document.getElementById(iid);
+  PRESETS.forEach(col => {
+    const d = document.createElement('div');
+    d.className = 'color-preset';
+    d.style.background = col;
+    d.title = col;
+    if (col === inp.value) d.classList.add('active');
+    d.onclick = () => { inp.value=col; S.myColor=col; syncPresets(cid,col); };
+    c.appendChild(d);
+  });
+}
+
+function syncPresets(cid, color) {
+  document.querySelectorAll(`#${cid} .color-preset`).forEach(d => {
+    d.classList.toggle('active', d.style.background === hexRgb(color) || d.style.background === color);
+  });
+}
+
+function hexRgb(h) {
+  if (!h || !h.startsWith('#')) return h;
+  const r=parseInt(h.slice(1,3),16), g=parseInt(h.slice(3,5),16), b=parseInt(h.slice(5,7),16);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+</script>
+</body>
+</html>
